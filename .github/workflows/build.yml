@@ -44,8 +44,15 @@ jobs:
       - name: Report build failure
         if: steps.build.outcome == 'failure'
         run: |
-          tail -n 80 "$RUNNER_TEMP/build.log" > "$RUNNER_TEMP/build-tail.log"
-          msg=$(awk '{printf "%s%%0A", $0}' "$RUNNER_TEMP/build-tail.log")
+          {
+            echo "=== What went wrong ==="
+            sed -n '/What went wrong/,/^\* Try/p' "$RUNNER_TEMP/build.log" | head -60
+            echo "=== Kotlin errors ==="
+            grep -E "^e: " "$RUNNER_TEMP/build.log" | head -40
+            echo "=== tail ==="
+            tail -n 10 "$RUNNER_TEMP/build.log"
+          } > "$RUNNER_TEMP/report.txt"
+          msg=$(awk '{printf "%s%%0A", $0}' "$RUNNER_TEMP/report.txt")
           echo "::error title=Gradle build failed::$msg"
           exit 1
 
