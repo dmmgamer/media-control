@@ -2,8 +2,8 @@ package com.example.mediacontrol
 
 import android.content.ComponentName
 import android.content.Context
-import android.media.MediaController
 import android.media.MediaMetadata
+import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler

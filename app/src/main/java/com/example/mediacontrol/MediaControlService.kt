@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.support.v4.media.session.MediaSessionCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.CoroutineScope
@@ -203,7 +204,7 @@ class MediaControlService : Service() {
             .setContentIntent(activityPendingIntent())
             .setStyle(
                 androidx.media.app.NotificationCompat.MediaStyle()
-                    .setMediaSession(session.sessionToken)
+                    .setMediaSession(MediaSessionCompat.Token.fromToken(session.sessionToken))
                     .setShowActionsInCompactView(0, 1, 2)
             )
             .addAction(
