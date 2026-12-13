@@ -14,18 +14,22 @@
     <string name="action_next">下一曲</string>
     <string name="action_play">播放</string>
     <string name="action_pause">暂停</string>
+    <string name="action_timer">定时</string>
     <string name="action_cancel_timer">取消定时</string>
+    <string name="art_desc">专辑封面</string>
 
-    <string name="notification_text_with_timer">%1$s · %2$s 后暂停</string>
-    <string name="notification_text_timer_only">%1$s 后暂停</string>
+    <string name="notification_timer_line">定时 %1$s 后暂停</string>
 
     <string name="need_listener_access">需要「通知使用权」才能读取并控制网易云音乐的播放。</string>
     <string name="grant_listener_access">去授权</string>
     <string name="need_post_notifications">需要通知权限才能在锁屏界面常驻控制面板。</string>
     <string name="grant_post_notifications">授予通知权限</string>
+    <string name="need_battery_exemption">定时暂停需要在后台可靠运行，建议关闭本应用的电池优化。</string>
+    <string name="grant_battery_exemption">去设置</string>
 
     <string name="sleep_timer">定时暂停播放</string>
     <string name="minutes_format">%1$d 分钟</string>
+    <string name="test_5_seconds">测试：5 秒后暂停</string>
     <string name="timer_remaining">剩余 %1$s 后自动暂停</string>
     <string name="timer_hint">选择时长后，到点自动暂停播放。</string>
 

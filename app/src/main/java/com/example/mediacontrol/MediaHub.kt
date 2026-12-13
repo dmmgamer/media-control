@@ -48,7 +48,7 @@ class MediaHub(context: Context) {
         }
     }
 
-    private fun refresh() {
+    fun refresh() {
         val sessions = try {
             sessionManager.getActiveSessions(listenerComponent)
         } catch (_: SecurityException) {

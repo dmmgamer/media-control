@@ -25,10 +25,10 @@ fun stopControlService(context: Context) {
     context.stopService(Intent(context, MediaControlService::class.java))
 }
 
-fun sendAction(context: Context, action: String, minutes: Int? = null) {
+fun sendAction(context: Context, action: String, seconds: Int? = null) {
     val intent = Intent(context, MediaControlService::class.java).setAction(action)
-    if (minutes != null) {
-        intent.putExtra(MediaControlService.EXTRA_MINUTES, minutes)
+    if (seconds != null) {
+        intent.putExtra(MediaControlService.EXTRA_SECONDS, seconds)
     }
     ContextCompat.startForegroundService(context, intent)
 }

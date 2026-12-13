@@ -2,8 +2,10 @@ package com.example.mediacontrol
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -66,6 +68,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 
+private const val TEST_SECONDS = 5
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,6 +98,12 @@ private fun MediaControlScreen() {
 
     var listenerEnabled by remember { mutableStateOf(hasNotificationListenerAccess(context)) }
     var postNotificationsGranted by remember { mutableStateOf(hasPostNotifications(context)) }
+    var batteryExempt by remember {
+        mutableStateOf(
+            context.getSystemService(PowerManager::class.java)
+                .isIgnoringBatteryOptimizations(context.packageName)
+        )
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -102,6 +112,8 @@ private fun MediaControlScreen() {
     LifecycleResumeEffect(Unit) {
         listenerEnabled = hasNotificationListenerAccess(context)
         postNotificationsGranted = hasPostNotifications(context)
+        batteryExempt = context.getSystemService(PowerManager::class.java)
+            .isIgnoringBatteryOptimizations(context.packageName)
         onPauseOrDispose { }
     }
 
@@ -150,6 +162,19 @@ private fun MediaControlScreen() {
             )
         }
 
+        if (!batteryExempt) {
+            PermissionCard(
+                text = stringResource(R.string.need_battery_exemption),
+                buttonText = stringResource(R.string.grant_battery_exemption),
+                onClick = {
+                    context.startActivity(
+                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                            .setData(Uri.parse("package:${context.packageName}"))
+                    )
+                }
+            )
+        }
+
         TrackCard(track = track, isPlaying = isPlaying)
 
         TransportRow(
@@ -164,7 +189,10 @@ private fun MediaControlScreen() {
             remaining = remaining,
             enabled = listenerEnabled,
             onSelect = { minutes ->
-                sendAction(context, MediaControlService.ACTION_START_TIMER, minutes)
+                sendAction(context, MediaControlService.ACTION_START_TIMER, minutes * 60)
+            },
+            onTest = {
+                sendAction(context, MediaControlService.ACTION_START_TIMER, TEST_SECONDS)
             },
             onCancel = { sendAction(context, MediaControlService.ACTION_CANCEL_TIMER) }
         )
@@ -342,6 +370,7 @@ private fun SleepTimerCard(
     remaining: Long,
     enabled: Boolean,
     onSelect: (Int) -> Unit,
+    onTest: () -> Unit,
     onCancel: () -> Unit
 ) {
     Surface(
@@ -377,6 +406,14 @@ private fun SleepTimerCard(
                         Text(text = stringResource(R.string.minutes_format, minutes))
                     }
                 }
+            }
+
+            OutlinedButton(
+                onClick = onTest,
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(text = stringResource(R.string.test_5_seconds))
             }
 
             if (remaining > 0L) {
