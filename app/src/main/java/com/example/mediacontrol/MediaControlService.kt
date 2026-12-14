@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.support.v4.media.session.MediaSessionCompat
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
@@ -85,6 +86,7 @@ class MediaControlService : Service() {
         }
         AppState.updateServiceRunning(true)
         startForegroundCompat(buildNotification())
+        updateMediaNotification()
 
         val savedEndAt = prefs.getLong(KEY_TIMER_END_AT, 0L)
         if (savedEndAt > System.currentTimeMillis()) {
@@ -99,6 +101,7 @@ class MediaControlService : Service() {
                     session.setMetadata(buildMetadata(track))
                     session.setPlaybackState(buildPlaybackState(playing))
                     updateNotification()
+                    updateMediaNotification()
                 }
         }
 
@@ -162,6 +165,7 @@ class MediaControlService : Service() {
         hub.stop()
         session.isActive = false
         session.release()
+        getSystemService(NotificationManager::class.java).cancel(MEDIA_NOTIFICATION_ID)
         AppState.updateServiceRunning(false)
         super.onDestroy()
     }
@@ -235,13 +239,73 @@ class MediaControlService : Service() {
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
     }
 
+    private fun updateMediaNotification() {
+        getSystemService(NotificationManager::class.java)
+            .notify(MEDIA_NOTIFICATION_ID, buildMediaNotification())
+    }
+
+    /**
+     * 自定义面板不再是媒体通知后，系统和厂商会把它当普通后台服务清理。
+     * 这条媒体通知不在锁屏显示，只用来保留应用的媒体播放身份。
+     */
+    private fun buildMediaNotification(): Notification {
+        val track = AppState.track.value
+        val playing = AppState.isPlaying.value
+        val title = track.title.ifBlank { getString(R.string.no_player_title) }
+        val artist = track.artist.ifBlank { getString(R.string.no_player_text) }
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(artist)
+            .setLargeIcon(currentArtBitmap(isNightMode()))
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setContentIntent(activityPendingIntent())
+            .setStyle(
+                androidx.media.app.NotificationCompat.MediaStyle()
+                    .setMediaSession(MediaSessionCompat.Token.fromToken(session.sessionToken))
+                    .setShowActionsInCompactView(0, 1, 2)
+            )
+            .addAction(
+                R.drawable.ic_prev,
+                getString(R.string.action_previous),
+                servicePendingIntent(ACTION_PREVIOUS)
+            )
+            .addAction(
+                if (playing) R.drawable.ic_pause else R.drawable.ic_play,
+                getString(if (playing) R.string.action_pause else R.string.action_play),
+                servicePendingIntent(if (playing) ACTION_PAUSE else ACTION_PLAY)
+            )
+            .addAction(
+                R.drawable.ic_next,
+                getString(R.string.action_next),
+                servicePendingIntent(ACTION_NEXT)
+            )
+            .build()
+    }
+
+    private fun isNightMode(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
+    private fun currentArtBitmap(night: Boolean): Bitmap {
+        val art = AppState.track.value.art
+        if (art !== artSource) {
+            artSource = art
+            artCache = art?.let { notificationArt(it) }
+        }
+        return artCache ?: placeholderArt(night)
+    }
+
     private fun buildNotification(): Notification {
         val track = AppState.track.value
         val playing = AppState.isPlaying.value
         val remaining = (AppState.timerEndAt.value - System.currentTimeMillis()).coerceAtLeast(0L)
 
-        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
+        val night = isNightMode()
         if (night != cachedNight) {
             cachedNight = night
             buttonCache.clear()
@@ -256,12 +320,7 @@ class MediaControlService : Service() {
             null
         }
 
-        val art = track.art
-        if (art !== artSource) {
-            artSource = art
-            artCache = art?.let { notificationArt(it) }
-        }
-        val artBitmap = artCache ?: placeholderArt(night)
+        val artBitmap = currentArtBitmap(night)
 
         fun buildViews(): RemoteViews =
             RemoteViews(packageName, R.layout.notification_media).apply {
@@ -436,6 +495,7 @@ class MediaControlService : Service() {
 
         private const val CHANNEL_ID = "media_control"
         private const val NOTIFICATION_ID = 1001
+        private const val MEDIA_NOTIFICATION_ID = 1002
         private const val SESSION_TAG = "MediaControlSession"
         private const val DEFAULT_SECONDS = 60 * 60
         private const val ALARM_REQUEST_CODE = 2001
