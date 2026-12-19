@@ -16,8 +16,10 @@
     <string name="action_pause">暂停</string>
     <string name="action_timer">定时</string>
     <string name="action_cancel_timer">取消定时</string>
+    <string name="art_desc">专辑封面</string>
 
     <string name="notification_text_with_timer">%1$s · 定时 %2$s 后暂停</string>
+    <string name="notification_timer_line">定时 %1$s 后暂停</string>
 
     <string name="need_listener_access">需要「通知使用权」才能读取并控制网易云音乐的播放。</string>
     <string name="grant_listener_access">去授权</string>

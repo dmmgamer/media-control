@@ -8,7 +8,11 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -18,8 +22,11 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.support.v4.media.session.MediaSessionCompat
+import android.view.View
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +41,11 @@ class MediaControlService : Service() {
 
     private var artSource: Bitmap? = null
     private var artCache: Bitmap? = null
+    private var panelArtSource: Bitmap? = null
+    private var panelArtCache: Bitmap? = null
+    private var placeholderCache: Bitmap? = null
+    private var cachedNight = false
+    private val buttonCache = HashMap<Int, Bitmap>()
 
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -52,6 +64,7 @@ class MediaControlService : Service() {
                 applyTimer(0L)
             } else {
                 updateNotification()
+                updatePanelNotification()
                 handler.postDelayed(this, 1000L)
             }
         }
@@ -90,6 +103,7 @@ class MediaControlService : Service() {
                     session.setMetadata(buildMetadata(track))
                     session.setPlaybackState(buildPlaybackState(playing))
                     updateNotification()
+                    updatePanelNotification()
                 }
         }
 
@@ -103,6 +117,7 @@ class MediaControlService : Service() {
                     releaseWakeLock()
                 }
                 updateNotification()
+                updatePanelNotification()
             }
         }
     }
@@ -153,6 +168,7 @@ class MediaControlService : Service() {
         hub.stop()
         session.isActive = false
         session.release()
+        getSystemService(NotificationManager::class.java).cancel(PANEL_NOTIFICATION_ID)
         AppState.updateServiceRunning(false)
         super.onDestroy()
     }
@@ -226,6 +242,19 @@ class MediaControlService : Service() {
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
     }
 
+    /**
+     * 系统在暂停或没有播放器时会收起媒体卡片，这时补一条普通常驻面板，
+     * 保证锁屏上始终有可操作的上一曲/播放/下一曲/定时按键。
+     */
+    private fun updatePanelNotification() {
+        val manager = getSystemService(NotificationManager::class.java)
+        if (AppState.isPlaying.value) {
+            manager.cancel(PANEL_NOTIFICATION_ID)
+        } else {
+            manager.notify(PANEL_NOTIFICATION_ID, buildPanelNotification())
+        }
+    }
+
     private fun buildNotification(): Notification {
         val track = AppState.track.value
         val playing = AppState.isPlaying.value
@@ -277,16 +306,94 @@ class MediaControlService : Service() {
             .build()
     }
 
+    private fun buildPanelNotification(): Notification {
+        val track = AppState.track.value
+        val playing = AppState.isPlaying.value
+        val remaining = (AppState.timerEndAt.value - System.currentTimeMillis()).coerceAtLeast(0L)
+
+        val night = isNightMode()
+        if (night != cachedNight) {
+            cachedNight = night
+            buttonCache.clear()
+            placeholderCache = null
+        }
+
+        val title = track.title.ifBlank { getString(R.string.no_player_title) }
+        val artist = track.artist.ifBlank { getString(R.string.no_player_text) }
+        val timerText = if (remaining > 0L) {
+            getString(R.string.notification_timer_line, formatRemaining(remaining))
+        } else {
+            null
+        }
+
+        val views = RemoteViews(packageName, R.layout.notification_media).apply {
+            setTextViewText(R.id.txt_title, title)
+            setTextColor(R.id.txt_title, if (night) Color.WHITE else COLOR_TEXT_DAY)
+            setTextViewText(R.id.txt_artist, artist)
+            setTextColor(
+                R.id.txt_artist,
+                if (night) COLOR_TEXT_NIGHT_SECONDARY else COLOR_TEXT_DAY_SECONDARY
+            )
+            if (timerText != null) {
+                setViewVisibility(R.id.txt_timer, View.VISIBLE)
+                setTextViewText(R.id.txt_timer, timerText)
+            } else {
+                setViewVisibility(R.id.txt_timer, View.GONE)
+            }
+            setTextColor(R.id.txt_timer, if (night) COLOR_ACCENT_NIGHT else COLOR_ACCENT_DAY)
+            setImageViewBitmap(R.id.img_art, panelArtBitmap(night))
+            setImageViewBitmap(R.id.btn_previous, buttonBitmap(R.drawable.ic_prev, night, false))
+            setImageViewBitmap(
+                R.id.btn_play_pause,
+                buttonBitmap(if (playing) R.drawable.ic_pause else R.drawable.ic_play, night, false)
+            )
+            setImageViewBitmap(R.id.btn_next, buttonBitmap(R.drawable.ic_next, night, false))
+            setImageViewBitmap(R.id.btn_timer, buttonBitmap(R.drawable.ic_timer, night, true))
+            setOnClickPendingIntent(R.id.btn_previous, servicePendingIntent(ACTION_PREVIOUS))
+            setOnClickPendingIntent(
+                R.id.btn_play_pause,
+                servicePendingIntent(if (playing) ACTION_PAUSE else ACTION_PLAY)
+            )
+            setOnClickPendingIntent(R.id.btn_next, servicePendingIntent(ACTION_NEXT))
+            setOnClickPendingIntent(R.id.btn_timer, servicePendingIntent(ACTION_CYCLE_TIMER))
+        }
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(artist)
+            .setCustomContentView(views)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setContentIntent(activityPendingIntent())
+            .build()
+    }
+
+    private fun isNightMode(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
     private fun currentArtBitmap(): Bitmap? {
         val art = AppState.track.value.art
         if (art !== artSource) {
             artSource = art
-            artCache = art?.let { notificationArt(it) }
+            artCache = art?.let { squareArt(it, ART_MAX_PX) }
         }
         return artCache
     }
 
-    private fun notificationArt(source: Bitmap): Bitmap {
+    private fun panelArtBitmap(night: Boolean): Bitmap {
+        val art = AppState.track.value.art
+        if (art !== panelArtSource) {
+            panelArtSource = art
+            panelArtCache = art?.let { squareArt(it, PANEL_ART_MAX_PX) }
+        }
+        return panelArtCache ?: placeholderArt(night)
+    }
+
+    private fun squareArt(source: Bitmap, maxPx: Int): Bitmap {
         val side = minOf(source.width, source.height)
         val square = Bitmap.createBitmap(
             source,
@@ -295,11 +402,64 @@ class MediaControlService : Service() {
             side,
             side
         )
-        return if (side > ART_MAX_PX) {
-            Bitmap.createScaledBitmap(square, ART_MAX_PX, ART_MAX_PX, true)
+        return if (side > maxPx) {
+            Bitmap.createScaledBitmap(square, maxPx, maxPx, true)
         } else {
             square
         }
+    }
+
+    private fun buttonBitmap(iconRes: Int, night: Boolean, accent: Boolean): Bitmap {
+        val key = iconRes * 4 + (if (night) 1 else 0) + (if (accent) 2 else 0)
+        buttonCache[key]?.let { return it }
+
+        val size = (BUTTON_SIZE_DP * resources.displayMetrics.density).toInt()
+            .coerceAtMost(BUTTON_MAX_PX)
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawCircle(
+            size / 2f,
+            size / 2f,
+            size / 2f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (night) COLOR_CIRCLE_NIGHT else COLOR_CIRCLE_DAY
+            }
+        )
+        val icon = ContextCompat.getDrawable(this, iconRes)?.mutate()
+        if (icon != null) {
+            icon.setTint(
+                when {
+                    accent && night -> COLOR_ACCENT_NIGHT
+                    accent -> COLOR_ACCENT_DAY
+                    night -> Color.WHITE
+                    else -> COLOR_TEXT_DAY
+                }
+            )
+            val inset = (size * BUTTON_ICON_INSET).toInt()
+            icon.setBounds(inset, inset, size - inset, size - inset)
+            icon.draw(canvas)
+        }
+        buttonCache[key] = bitmap
+        return bitmap
+    }
+
+    private fun placeholderArt(night: Boolean): Bitmap {
+        placeholderCache?.let { return it }
+
+        val size = (PANEL_ART_SIZE_DP * resources.displayMetrics.density).toInt()
+            .coerceAtMost(PANEL_ART_MAX_PX)
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(if (night) COLOR_CIRCLE_NIGHT else COLOR_CIRCLE_DAY)
+        val icon = ContextCompat.getDrawable(this, R.drawable.ic_notification)?.mutate()
+        if (icon != null) {
+            icon.setTint(if (night) Color.WHITE else COLOR_TEXT_DAY)
+            val inset = (size * 0.28f).toInt()
+            icon.setBounds(inset, inset, size - inset, size - inset)
+            icon.draw(canvas)
+        }
+        placeholderCache = bitmap
+        return bitmap
     }
 
     private fun buildMetadata(track: TrackInfo): MediaMetadata {
@@ -366,10 +526,24 @@ class MediaControlService : Service() {
 
         private const val CHANNEL_ID = "media_control"
         private const val NOTIFICATION_ID = 1001
+        private const val PANEL_NOTIFICATION_ID = 1003
         private const val SESSION_TAG = "MediaControlSession"
         private const val DEFAULT_SECONDS = 60 * 60
         private const val ALARM_REQUEST_CODE = 2001
         private const val ART_MAX_PX = 320
+        private const val PANEL_ART_SIZE_DP = 72f
+        private const val PANEL_ART_MAX_PX = 144
+        private const val BUTTON_SIZE_DP = 48f
+        private const val BUTTON_MAX_PX = 120
+        private const val BUTTON_ICON_INSET = 0.22f
         private const val WAKE_LOCK_TIMEOUT = 4L * 60L * 60L * 1000L
+
+        private const val COLOR_TEXT_DAY = 0xFF1F1F1F.toInt()
+        private const val COLOR_TEXT_DAY_SECONDARY = 0x99000000.toInt()
+        private const val COLOR_TEXT_NIGHT_SECONDARY = 0xB3FFFFFF.toInt()
+        private const val COLOR_ACCENT_DAY = 0xFF1A73E8.toInt()
+        private const val COLOR_ACCENT_NIGHT = 0xFF8AB4F8.toInt()
+        private const val COLOR_CIRCLE_DAY = 0x14000000
+        private const val COLOR_CIRCLE_NIGHT = 0x26FFFFFF
     }
 }
